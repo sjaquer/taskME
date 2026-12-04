@@ -44,13 +44,18 @@ async function getTicketsContext(ownerRef: FirebaseFirestore.DocumentReference):
 
 export async function POST(req: NextRequest) {
   try {
-    const ownerId = process.env.OWNER_UID;
+    const ownerId = process.env.OWNER_UID?.trim();
     if (!ownerId) {
       console.error('OWNER_UID no está configurado en el entorno del servidor.');
       return NextResponse.json({ ok: false, error: 'El sistema de tickets no está disponible.' }, { status: 503 });
     }
 
-    const payload = publicTicketSchema.parse(await req.json());
+    const rawBody = await req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== 'object') {
+      return NextResponse.json({ ok: false, error: 'Solicitud inválida.' }, { status: 400 });
+    }
+
+    const payload = publicTicketSchema.parse(rawBody);
 
     if (payload.website) {
       // Respuesta exitosa para no darle pistas al bot; no se guarda nada.

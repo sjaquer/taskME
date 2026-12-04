@@ -18,7 +18,7 @@ Se usa sobre todo **dentro de una APK Android que la carga en un WebView**.
 - Tailwind CSS + componentes Radix/shadcn (`src/components/ui`)
 - Zustand (`src/lib/store.ts`) para preferencias persistidas en el dispositivo
 - Genkit + Gemini para generar tareas con IA (`/api/v1/ai/tasks`)
-- Hosting: Firebase App Hosting (`apphosting.yaml`)
+- Hosting: Vercel (Next.js + variables de entorno en el dashboard de Vercel)
 
 ## Comandos
 

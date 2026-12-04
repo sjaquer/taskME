@@ -75,14 +75,11 @@ queda recordada (Ajustes → Acerca de → "Bloquear este dispositivo" la cierra
 bloquea tras 5 intentos fallidos en 15 minutos y entrega un token de Firebase para entrar como `OWNER_UID`;
 la API rechaza cualquier otro usuario.
 
-Para producción (Firebase App Hosting):
+Para producción (Vercel):
 
-1. Define `APP_PIN` y `OWNER_UID` en el backend (por ejemplo como secretos:
-   `firebase apphosting:secrets:set APP_PIN`).
-2. El servidor firma el token con su cuenta de servicio: dale el rol
-   **Service Account Token Creator** (`roles/iam.serviceAccountTokenCreator`) a la cuenta de servicio del
-   backend, o configura `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY`.
-3. Recomendado: en Firebase Console → Authentication, desactiva los proveedores que ya no se usan
+1. Define `APP_PIN`, `OWNER_UID`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`
+   y `GEMINI_API_KEY` en las variables de entorno del proyecto en Vercel (además de las `NEXT_PUBLIC_FIREBASE_*`).
+2. Recomendado: en Firebase Console → Authentication, desactiva los proveedores que ya no se usan
    (correo/contraseña, Google, anónimo). El acceso por PIN no los necesita.
 
 Las reglas de seguridad están en `firestore.rules` y se despliegan aparte de la web:
