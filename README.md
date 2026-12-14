@@ -66,6 +66,9 @@ APP_PIN=
 GEMINI_API_KEY=
 # Opcional: modelo a usar (por defecto googleai/gemini-flash-latest)
 GEMINI_MODEL=
+
+# Servidor MCP remoto (/api/mcp, mínimo 8 caracteres; solo en el servidor)
+MCP_TOKEN=
 ```
 
 ### Acceso con PIN (sin cuentas)
@@ -137,6 +140,7 @@ docs/            especificación del puente WebView ↔ Android
 |---|---|---|
 | `POST /api/v1/auth/pin` | pública (con límite) | validar el PIN y obtener la sesión de la dueña |
 | `POST /api/tickets` | pública (con límite) | crear ticket desde el formulario público |
+| `POST /api/mcp` | Bearer (`MCP_TOKEN`) | servidor MCP remoto (Streamable HTTP) |
 | `POST /api/v1/ai/tasks` | Bearer | generar tareas desde texto |
 | `POST /api/v1/devices/register` | Bearer | registrar token push de un dispositivo |
 | `DELETE /api/v1/devices/{id}` | Bearer | dar de baja un dispositivo |

@@ -105,7 +105,8 @@ src/types/          tipos del dominio (task.ts, mobile.ts, native-bridge.d.ts)
   PrioritySelect, ProjectSelect, SubmitButton) y valida con los esquemas de `src/lib/schemas.ts`.
 - Valida con Zod todo lo que entra por `/api` y lo que devuelve la IA.
 - Las rutas `/api/v1/*` autenticadas usan `requireUserIdFromRequest` (token de Firebase en `Authorization: Bearer`).
-- Nunca expongas secretos (`GEMINI_API_KEY`, credenciales de Admin) al cliente ni los escribas en archivos versionados.
+- El servidor MCP remoto (`/api/mcp`, `src/server/mcp/*`) usa Streamable HTTP sin estado y autentica con `Authorization: Bearer <MCP_TOKEN>` (`src/server/mcp/auth.ts`).
+- Nunca expongas secretos (`GEMINI_API_KEY`, `MCP_TOKEN`, credenciales de Admin) al cliente ni los escribas en archivos versionados.
 
 ## Plan de mejoras
 
