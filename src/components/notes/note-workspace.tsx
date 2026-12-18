@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Check,
@@ -13,9 +13,7 @@ import {
   Pin,
   PinOff,
   Save,
-  Sparkles,
   Trash2,
-  X,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -28,7 +26,6 @@ import { NoteReader, type ReadingScale } from '@/components/notes/note-reader';
 import { NoteToolbar } from '@/components/notes/note-toolbar';
 import { useBackDismiss } from '@/hooks/use-back-dismiss';
 import { toast } from '@/hooks/use-toast';
-import { NOTE_AI_LABELS, rewriteNoteWithAi, type NoteAiMode } from '@/services/ai-note-service';
 import type { AttachmentDraft } from '@/services/attachment-service';
 import {
   applyLinePrefix,
@@ -57,13 +54,6 @@ export interface NoteDraft {
   attachments: AttachmentDraft[];
 }
 
-interface AiPreviewState {
-  mode: NoteAiMode;
-  suggestion: string;
-  rangeStart: number;
-  rangeEnd: number;
-}
-
 interface NoteWorkspaceProps {
   open: boolean;
   mode: 'read' | 'edit';
@@ -71,7 +61,6 @@ interface NoteWorkspaceProps {
   form: NoteDraft;
   setForm: React.Dispatch<React.SetStateAction<NoteDraft>>;
   isSaving: boolean;
-  user: User;
   onModeChange: (mode: 'read' | 'edit') => void;
   onClose: () => void;
   onSave: () => Promise<boolean>;
@@ -98,7 +87,6 @@ export function NoteWorkspace({
   form,
   setForm,
   isSaving,
-  user,
   onModeChange,
   onClose,
   onSave,
@@ -107,17 +95,16 @@ export function NoteWorkspace({
   onQuickUpdateContent,
 }: NoteWorkspaceProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [mounted, setMounted] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [readingScale, setReadingScale] = useState<ReadingScale>('comfortable');
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [hasSelection, setHasSelection] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiPreview, setAiPreview] = useState<AiPreviewState | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
-  // Cargar preferencia de tamaño de lectura
   useEffect(() => {
+    setMounted(true);
     try {
       const saved = window.localStorage.getItem(READING_SCALE_KEY) as ReadingScale | null;
       if (saved && READING_SCALES.includes(saved)) setReadingScale(saved);
@@ -126,12 +113,21 @@ export function NoteWorkspace({
     }
   }, []);
 
-  // Resetear estado transitorio al abrir o cambiar de nota
+  // Bloquea el scroll del fondo mientras el espacio de lectura/edición está abierto.
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
+
+  // Resetear estado transitorio al abrir o cambiar de nota.
   useEffect(() => {
     if (!open) {
       setFocusMode(false);
       setUndoStack([]);
-      setAiPreview(null);
       setConfirmDiscard(false);
     }
   }, [open, note?.id]);
@@ -171,26 +167,22 @@ export function NoteWorkspace({
     onClose();
   });
 
-  // Atajos de teclado: Ctrl/Cmd+S para guardar, Esc para salir de foco/cerrar
+  // Atajos de teclado: Ctrl/Cmd+S para guardar, Esc para salir de foco.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && mode === 'edit') {
         event.preventDefault();
         void onSave();
-      } else if (event.key === 'Escape') {
-        if (aiPreview) {
-          setAiPreview(null);
-        } else if (focusMode) {
-          setFocusMode(false);
-        }
+      } else if (event.key === 'Escape' && focusMode) {
+        setFocusMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, mode, focusMode, aiPreview, onSave]);
+  }, [open, mode, focusMode, onSave]);
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
   const currentContent = mode === 'read' && note ? note.content : form.content;
   const currentTitle = mode === 'read' && note ? note.title : form.title;
@@ -275,57 +267,6 @@ export function NoteWorkspace({
     }
   };
 
-  const handleAiAction = async (aiMode: NoteAiMode) => {
-    const el = textareaRef.current;
-    const start = el?.selectionStart ?? 0;
-    const end = el?.selectionEnd ?? 0;
-    const useSelection = end > start;
-    const targetText = useSelection ? form.content.slice(start, end) : form.content;
-
-    if (targetText.trim().length < 3) {
-      toast({ variant: 'warning', title: 'Escribe un poco más', description: 'Se necesitan al menos 3 caracteres para usar la IA.' });
-      return;
-    }
-
-    setAiLoading(true);
-    try {
-      const suggestion = await rewriteNoteWithAi(user, targetText, aiMode);
-      setAiPreview({
-        mode: aiMode,
-        suggestion,
-        rangeStart: useSelection ? start : 0,
-        rangeEnd: useSelection ? end : form.content.length,
-      });
-    } catch (error) {
-      toast({
-        variant: 'destructive',
-        title: 'Error con IA',
-        description: error instanceof Error ? error.message : 'No se pudo mejorar el texto.',
-      });
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const applyAiPreview = () => {
-    if (!aiPreview) return;
-    pushUndo(form.content);
-    const nextText =
-      form.content.slice(0, aiPreview.rangeStart) +
-      aiPreview.suggestion +
-      form.content.slice(aiPreview.rangeEnd);
-    if (nextText.length > MAX_CONTENT_CHARS) {
-      toast({
-        variant: 'warning',
-        title: 'Límite de caracteres',
-        description: `Se recortó a ${MAX_CONTENT_CHARS} caracteres para poder guardarla.`,
-      });
-    }
-    setForm((prev) => ({ ...prev, content: nextText.slice(0, MAX_CONTENT_CHARS) }));
-    setAiPreview(null);
-    toast({ variant: 'success', title: 'Texto aplicado', description: 'Puedes revertirlo con Deshacer si quieres.' });
-  };
-
   const cycleReadingScale = (delta: 1 | -1) => {
     const idx = READING_SCALES.indexOf(readingScale);
     const next = READING_SCALES[Math.max(0, Math.min(READING_SCALES.length - 1, idx + delta))];
@@ -363,216 +304,220 @@ export function NoteWorkspace({
     category: form.category,
   }).success;
 
-  return (
+  const overlay = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'read' ? currentTitle || 'Lectura de nota' : isEditingExisting ? 'Editar Nota' : 'Nueva Nota'}
-      className="fixed inset-0 z-50 flex flex-col bg-background overscroll-contain pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+      className="fixed inset-0 z-[90] flex flex-col bg-background overscroll-contain pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
     >
-      {/* Barra superior adaptativa */}
+      {/* Barra superior limpia y centrada — cubre toda la pantalla sin solapamientos */}
       <header
         className={cn(
-          'flex items-center justify-between gap-2 border-b border-border/50 bg-background/90 px-3 sm:px-6 py-2.5 backdrop-blur-xl transition-opacity',
-          focusMode && mode === 'read' && 'border-transparent bg-background/70'
+          'border-b border-border/50 bg-background/95 backdrop-blur-xl transition-colors',
+          focusMode && mode === 'read' && 'border-transparent bg-background/80'
         )}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={handleRequestClose}
-            aria-label={focusMode ? 'Salir del modo foco' : 'Volver a notas'}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-3 sm:px-6 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRequestClose}
+              aria-label={focusMode ? 'Salir del modo foco' : 'Volver a notas'}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
 
-          {mode === 'edit' ? (
-            <h3 className="truncate text-sm sm:text-base font-black uppercase tracking-tight text-foreground">
-              {isEditingExisting ? 'Editar Nota' : 'Nueva Nota'}
-            </h3>
-          ) : (
-            !focusMode &&
-            note && (
-              <span className="truncate rounded-full border border-border bg-muted/30 px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                {note.category}
-              </span>
-            )
-          )}
-        </div>
+            {mode === 'edit' ? (
+              <h3 className="truncate text-sm sm:text-base font-black uppercase tracking-tight text-foreground">
+                {isEditingExisting ? 'Editar Nota' : 'Nueva Nota'}
+              </h3>
+            ) : (
+              !focusMode &&
+              note && (
+                <span className="truncate rounded-full border border-border bg-muted/30 px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                  {note.category}
+                </span>
+              )
+            )}
+          </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {mode === 'read' && (
-            <>
-              <div className="flex items-center rounded-xl border border-border/70 bg-muted/20 p-0.5">
+          <div className="flex shrink-0 items-center gap-1">
+            {mode === 'read' && (
+              <>
+                <div className="flex items-center rounded-xl border border-border/70 bg-muted/20 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => cycleReadingScale(-1)}
+                    disabled={readingScale === 'compact'}
+                    aria-label="Reducir tamaño de texto"
+                    title="Reducir letra"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-muted-foreground hover:text-foreground disabled:opacity-30"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cycleReadingScale(1)}
+                    disabled={readingScale === 'large'}
+                    aria-label="Aumentar tamaño de texto"
+                    title="Agrandar letra"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-muted-foreground hover:text-foreground disabled:opacity-30"
+                  >
+                    A+
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => cycleReadingScale(-1)}
-                  disabled={readingScale === 'compact'}
-                  aria-label="Reducir tamaño de texto"
-                  title="Reducir letra"
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-muted-foreground hover:text-foreground disabled:opacity-30"
+                  onClick={() => setFocusMode((v) => !v)}
+                  aria-pressed={focusMode}
+                  aria-label={focusMode ? 'Salir del modo foco' : 'Activar modo foco'}
+                  title={focusMode ? 'Salir del modo foco' : 'Modo foco'}
+                  className={cn(
+                    'flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors',
+                    focusMode
+                      ? 'bg-primary/15 text-primary'
+                      : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+                  )}
                 >
-                  A-
+                  {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  <span className="hidden sm:inline">{focusMode ? 'Salir foco' : 'Modo foco'}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => cycleReadingScale(1)}
-                  disabled={readingScale === 'large'}
-                  aria-label="Aumentar tamaño de texto"
-                  title="Agrandar letra"
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-muted-foreground hover:text-foreground disabled:opacity-30"
-                >
-                  A+
-                </button>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => setFocusMode((v) => !v)}
-                aria-pressed={focusMode}
-                aria-label={focusMode ? 'Salir del modo foco' : 'Activar modo foco'}
-                title={focusMode ? 'Salir del modo foco' : 'Modo foco'}
-                className={cn(
-                  'flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors',
-                  focusMode
-                    ? 'bg-primary/15 text-primary'
-                    : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground'
+                {!focusMode && note && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`${note.title}\n\n${note.content}`)}
+                      aria-label="Copiar nota"
+                      title="Copiar nota"
+                      className="flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                    >
+                      {copied ? <Check className="h-4 w-4 text-primary" /> : <Copy className="h-4 w-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onTogglePin(note)}
+                      aria-label={note.pinned ? `Desfijar "${note.title}"` : `Fijar "${note.title}"`}
+                      title={note.pinned ? 'Desfijar' : 'Fijar'}
+                      className={cn(
+                        'flex h-9 w-9 items-center justify-center rounded-xl hover:bg-muted/50',
+                        note.pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {note.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDelete(note.id);
+                        onClose();
+                      }}
+                      aria-label={`Eliminar "${note.title}"`}
+                      title="Eliminar"
+                      className="flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted/50 hover:text-red-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={switchToEdit}
+                      className="ml-1 h-9 gap-1.5 rounded-xl px-3 text-xs font-bold"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Editar
+                    </Button>
+                  </>
                 )}
-              >
-                {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-                <span className="hidden sm:inline">{focusMode ? 'Salir foco' : 'Modo foco'}</span>
-              </button>
+              </>
+            )}
 
-              {!focusMode && note && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(`${note.title}\n\n${note.content}`)}
-                    aria-label="Copiar nota"
-                    title="Copiar nota"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                  >
-                    {copied ? <Check className="h-4 w-4 text-primary" /> : <Copy className="h-4 w-4" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onTogglePin(note)}
-                    aria-label={note.pinned ? `Desfijar "${note.title}"` : `Fijar "${note.title}"`}
-                    title={note.pinned ? 'Desfijar' : 'Fijar'}
-                    className={cn(
-                      'flex h-9 w-9 items-center justify-center rounded-xl hover:bg-muted/40',
-                      note.pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    {note.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDelete(note.id);
-                      onClose();
-                    }}
-                    aria-label={`Eliminar "${note.title}"`}
-                    title="Eliminar"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted/40 hover:text-red-400"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={switchToEdit}
-                    className="ml-1 h-9 gap-1.5 rounded-xl px-3 text-xs font-bold"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Editar
-                  </Button>
-                </>
-              )}
-            </>
-          )}
+            {mode === 'edit' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setFocusMode((v) => !v)}
+                  aria-pressed={focusMode}
+                  aria-label={focusMode ? 'Mostrar opciones completas' : 'Modo foco al escribir'}
+                  title={focusMode ? 'Vista normal' : 'Modo foco al escribir'}
+                  className={cn(
+                    'flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors',
+                    focusMode
+                      ? 'bg-primary/15 text-primary'
+                      : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+                  )}
+                >
+                  {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  <span className="hidden sm:inline">Foco</span>
+                </button>
 
-          {mode === 'edit' && (
-            <>
-              <button
-                type="button"
-                onClick={() => setFocusMode((v) => !v)}
-                aria-pressed={focusMode}
-                aria-label={focusMode ? 'Mostrar opciones completas' : 'Modo foco al escribir'}
-                title={focusMode ? 'Vista normal' : 'Modo foco al escribir'}
-                className={cn(
-                  'flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors',
-                  focusMode
-                    ? 'bg-primary/15 text-primary'
-                    : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground'
+                {isEditingExisting && !isDirty && (
+                  <button
+                    type="button"
+                    onClick={() => onModeChange('read')}
+                    aria-label="Cambiar a modo lectura"
+                    className="flex h-9 items-center gap-1.5 rounded-xl border border-border px-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Leer</span>
+                  </button>
                 )}
-              >
-                {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-                <span className="hidden sm:inline">Foco</span>
-              </button>
 
-              {isEditingExisting && !isDirty && (
-                <button
-                  type="button"
-                  onClick={() => onModeChange('read')}
-                  aria-label="Cambiar a modo lectura"
-                  className="flex h-9 items-center gap-1.5 rounded-xl border border-border px-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Leer</span>
-                </button>
-              )}
-
-              {canSaveQuick && (
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => void onSave()}
-                  aria-label="Guardar rápido"
-                  title="Guardar (Ctrl+S)"
-                  className="flex h-9 items-center gap-1.5 rounded-xl bg-primary/15 px-3 text-xs font-bold text-primary hover:bg-primary/25 disabled:opacity-40"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Guardar</span>
-                </button>
-              )}
-            </>
-          )}
+                {canSaveQuick && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => void onSave()}
+                    aria-label="Guardar rápido"
+                    title="Guardar (Ctrl+S)"
+                    className="flex h-9 items-center gap-1.5 rounded-xl bg-primary/15 px-3 text-xs font-bold text-primary hover:bg-primary/25 disabled:opacity-40"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Guardar</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </header>
 
       {/* Confirmación de cambios sin guardar */}
       {confirmDiscard && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs">
-          <span className="font-medium text-foreground">Tienes cambios sin guardar en esta nota.</span>
-          <div className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmDiscard(false)} className="h-8 rounded-lg text-xs">
-              Seguir editando
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setConfirmDiscard(false);
-                onClose();
-              }}
-              className="h-8 rounded-lg border-red-500/40 text-xs text-red-400 hover:bg-red-500/10"
-            >
-              Descartar
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={async () => {
-                const ok = await onSave();
-                if (ok) setConfirmDiscard(false);
-              }}
-              className="h-8 rounded-lg text-xs font-bold"
-            >
-              Guardar
-            </Button>
+        <div className="border-b border-amber-500/30 bg-amber-500/10">
+          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2.5 text-xs">
+            <span className="font-medium text-foreground">Tienes cambios sin guardar en esta nota.</span>
+            <div className="flex items-center gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmDiscard(false)} className="h-8 rounded-lg text-xs">
+                Seguir editando
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose();
+                }}
+                className="h-8 rounded-lg border-red-500/40 text-xs text-red-400 hover:bg-red-500/10"
+              >
+                Descartar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={async () => {
+                  const ok = await onSave();
+                  if (ok) setConfirmDiscard(false);
+                }}
+                className="h-8 rounded-lg text-xs font-bold"
+              >
+                Guardar
+              </Button>
+            </div>
           </div>
         </div>
       )}
@@ -591,18 +536,16 @@ export function NoteWorkspace({
             pushUndo(form.content);
             setForm((prev) => ({ ...prev, content: prev.content ? `${prev.content} ${spoken}` : spoken }));
           }}
-          onAiAction={(aiMode) => void handleAiAction(aiMode)}
-          aiLoading={aiLoading}
           hasSelection={hasSelection}
           copied={copied}
         />
       )}
 
       {/* Área principal desplazable y adaptativa */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 sm:py-10">
+      <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 sm:py-10">
         {mode === 'read' && note ? (
-          <article className={cn('mx-auto w-full space-y-6', focusMode ? 'max-w-2xl py-2 sm:py-6' : 'max-w-2xl')}>
-            <div className="space-y-2">
+          <article className={cn('mx-auto w-full max-w-2xl space-y-6', focusMode && 'py-3 sm:py-8')}>
+            <div className="space-y-2.5">
               <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight text-foreground break-words">
                 {note.title}
               </h1>
@@ -656,38 +599,7 @@ export function NoteWorkspace({
             )}
           </article>
         ) : (
-          <div className="mx-auto w-full max-w-2xl space-y-5 pb-12">
-            {/* Propuesta de IA antes de aplicar */}
-            {aiPreview && (
-              <div className="rounded-2xl border border-primary/35 bg-primary/5 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-primary">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {NOTE_AI_LABELS[aiPreview.mode]}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAiPreview(null)}
-                    aria-label="Descartar propuesta de IA"
-                    className="rounded-lg p-1 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <p className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-xl border border-border/60 bg-background/70 p-3 text-sm leading-relaxed text-foreground">
-                  {aiPreview.suggestion}
-                </p>
-                <div className="flex items-center justify-end gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setAiPreview(null)} className="h-8 rounded-xl text-xs">
-                    Descartar
-                  </Button>
-                  <Button type="button" size="sm" onClick={applyAiPreview} className="h-8 rounded-xl text-xs font-bold">
-                    Aplicar cambio
-                  </Button>
-                </div>
-              </div>
-            )}
-
+          <div className="mx-auto w-full max-w-2xl space-y-5 pb-16">
             <Field label="Título">
               <Input
                 value={form.title}
@@ -703,7 +615,7 @@ export function NoteWorkspace({
                   <SelectTrigger className={fieldInputClassName}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="border-border bg-card">
+                  <SelectContent className="z-[110] border-border bg-card">
                     {NOTE_CATEGORIES.map((cat) => (
                       <SelectItem key={cat} value={cat}>
                         {cat}
@@ -724,7 +636,7 @@ export function NoteWorkspace({
                   setHasSelection(target.selectionEnd > target.selectionStart);
                 }}
                 placeholder="Escribe tu recordatorio o apunte..."
-                className={cn(focusMode ? 'min-h-[55dvh] text-base sm:text-[17px] leading-[1.75]' : 'min-h-[38dvh]')}
+                className={cn(focusMode ? 'min-h-[60dvh] text-base sm:text-[17px] leading-[1.75]' : 'min-h-[42dvh]')}
               />
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
                 <span>
@@ -755,4 +667,6 @@ export function NoteWorkspace({
       </div>
     </div>
   );
+
+  return createPortal(overlay, document.body);
 }

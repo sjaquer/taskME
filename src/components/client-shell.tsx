@@ -133,7 +133,7 @@ function ClientShellInner({ children }: { children: ReactNode }) {
       visualConfig.showGrid && "bg-grid-pattern"
     )}>
       {/* Desktop Sidebar */}
-      <Sidebar collapsible="icon" className="hidden md:flex border-r border-border bg-card/60 backdrop-blur-2xl z-40 transition-all duration-500">
+      <Sidebar collapsible="icon" className="hidden md:flex border-r border-border bg-card/60 backdrop-blur-2xl z-30 transition-all duration-500">
         <SidebarHeader className={cn("transition-all duration-300", state === "collapsed" ? "p-2 items-center justify-center" : "p-8")}>
           <div className="flex items-center gap-4 group cursor-pointer justify-center">
             <div className={cn(
@@ -181,7 +181,7 @@ function ClientShellInner({ children }: { children: ReactNode }) {
         </SidebarContent>
       </Sidebar>
 
-      <div className="flex-1 flex flex-col min-w-0 z-10">
+      <div className="flex-1 flex flex-col min-w-0">
         <Header />
         <main className={cn(
           "flex-1 pt-[calc(4.5rem+env(safe-area-inset-top))] pb-[calc(6rem+env(safe-area-inset-bottom))] safe-x sm:px-6 md:px-8 lg:px-12 md:pb-10 max-w-7xl mx-auto w-full transition-all duration-500",

@@ -26,7 +26,6 @@ import { createTask, deleteTask, deleteTasks, newTaskId, setTaskStatus, updateTa
 import { scheduleAttachmentDeletion, syncAttachments, toAttachmentMeta } from "@/services/attachment-service";
 import { createProject, updateProject, archiveProject } from "@/services/project-service";
 import { restoreUserDocument, restoreUserDocuments } from "@/services/restore-service";
-import { generateTasksFromPrompt } from "@/services/ai-task-service";
 import { toastWithUndo } from "@/components/undo-toast";
 import { TaskFormPanel, type TaskFormState } from "@/components/kanban/task-form-panel";
 import { ProjectManager } from "@/components/kanban/project-manager";
@@ -34,7 +33,6 @@ import { StatusSection } from "@/components/kanban/status-section";
 import { KanbanSummary, type KanbanViewMode } from "@/components/kanban/kanban-summary";
 import { KanbanToolbar } from "@/components/kanban/kanban-toolbar";
 import { QuickAddBar } from "@/components/kanban/quick-add-bar";
-import { AiPlanner, type AiTaskDraft } from "@/components/kanban/ai-planner";
 import { KanbanColumn } from "@/components/organisms/kanban-column";
 import type { Priority, ProjectFormData, Task, TaskStatus } from "@/types/task";
 
@@ -78,8 +76,6 @@ export default function KanbanPage() {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
   const [confirmClearCompleted, setConfirmClearCompleted] = useState(false);
 
   const sensors = useSensors(
@@ -113,13 +109,12 @@ export default function KanbanPage() {
   );
   const hasSearch = searchQuery.trim().length > 0;
 
-  // Enlaces directos (atajos del manifest): ?new=1 enfoca "Añadir tarea", ?ai=1 abre la IA.
+  // Enlace directo (atajo del manifest): ?new=1 enfoca "Añadir tarea".
   useEffect(() => {
     if (!user) return;
     const params = new URLSearchParams(window.location.search);
-    if (!params.has("new") && !params.has("ai")) return;
-    if (params.has("ai")) setAiOpen(true);
-    if (params.has("new")) requestAnimationFrame(() => quickAddRef.current?.focus());
+    if (!params.has("new")) return;
+    requestAnimationFrame(() => quickAddRef.current?.focus());
     router.replace("/kanban");
   }, [user, router]);
 
@@ -319,50 +314,6 @@ export default function KanbanPage() {
     });
   };
 
-  // La IA propone; las tareas se crean solo tras confirmar en la vista previa.
-  const handleGenerateTasks = async (prompt: string): Promise<AiTaskDraft[] | null> => {
-    if (!prompt.trim()) return null;
-
-    setIsGenerating(true);
-    try {
-      const generated = await generateTasksFromPrompt(user, prompt);
-      const drafts: AiTaskDraft[] = [];
-      for (const item of generated) {
-        const normalized = taskSchema.safeParse({
-          title: String(item.title ?? "").trim(),
-          description: String(item.description ?? "").trim(),
-          priority: item.priority,
-          status: TASK_STATUSES[0],
-          tags: Array.isArray(item.tags) ? parseTagInput(item.tags.map(String).join(",")) : [],
-          dueDate: typeof item.dueDate === "string" && item.dueDate.trim() ? item.dueDate : undefined,
-          context,
-        });
-        if (!normalized.success) continue;
-        const { title, description, priority, tags, dueDate } = normalized.data;
-        drafts.push({ title, description, priority, tags, dueDate });
-      }
-
-      if (drafts.length === 0) {
-        throw new Error("La IA no generó tareas aprovechables.");
-      }
-      return drafts;
-    } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "Error en IA",
-        description: error instanceof Error ? error.message : "No se pudo procesar la solicitud.",
-      });
-      return null;
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const handleConfirmDrafts = (drafts: AiTaskDraft[]) => {
-    drafts.forEach((draft) => createTask(firestore, user.uid, { ...draft, status: TASK_STATUSES[0], context }));
-    toast({ variant: "success", title: "Tareas creadas con IA", description: `${drafts.length} agregadas a ${TASK_STATUSES[0]}.` });
-  };
-
   const handleCreateProject = (data: ProjectFormData) => {
     createProject(firestore, user.uid, { ...data, context });
     toast({ variant: "success", title: "Proyecto creado" });
@@ -405,19 +356,8 @@ export default function KanbanPage() {
       <QuickAddBar
         onCreate={handleQuickCreate}
         onOpenDetails={(title) => openTaskForm({ title })}
-        aiOpen={aiOpen}
-        onToggleAi={() => setAiOpen((open) => !open)}
         inputRef={quickAddRef}
       />
-
-      {aiOpen && (
-        <AiPlanner
-          isGenerating={isGenerating}
-          onGenerate={handleGenerateTasks}
-          onConfirm={handleConfirmDrafts}
-          onClose={() => setAiOpen(false)}
-        />
-      )}
 
       {/* Formulario embebido de tarea (crear/editar) — sin modal */}
       {formOpen && (

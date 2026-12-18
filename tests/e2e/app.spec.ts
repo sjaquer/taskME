@@ -372,17 +372,6 @@ test.describe('con la app desbloqueada', () => {
 
     await expect(page.getByRole('button', { name: /Ver imagen ticket-doc\.(webp|png|jpg)/ })).toBeVisible();
   });
-
-  test('IA: muestra la propuesta antes de crear (requiere E2E_AI=1 y GEMINI_API_KEY)', async ({ page }) => {
-    test.skip(!process.env.E2E_AI, 'Llama a Gemini de verdad; se activa con E2E_AI=1');
-    await openKanban(page);
-    await page.getByRole('button', { name: 'Planificar con IA' }).click();
-    await page.getByPlaceholder(/Describe lo que tienes que hacer/).fill('Mañana llamar al dentista y el viernes entregar el informe');
-    await page.getByRole('button', { name: 'Proponer tareas' }).click();
-    await expect(page.getByText('Revisa la propuesta')).toBeVisible({ timeout: 60_000 });
-    await page.getByRole('button', { name: /^Crear \d+ tarea/ }).click();
-    await expect(page.getByText('Tareas creadas con IA')).toBeVisible();
-  });
 });
 
 test.describe('sin desbloquear', () => {

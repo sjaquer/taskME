@@ -1,21 +1,18 @@
 "use client";
 
 import { useState, type Ref } from "react";
-import { Plus, SlidersHorizontal, Sparkles } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Plus, SlidersHorizontal } from "lucide-react";
 import { VoiceButton } from "@/components/forms/voice-button";
 
 interface QuickAddBarProps {
   /** Devuelve true si la tarea se creó (para limpiar el campo). */
   onCreate: (title: string) => Promise<boolean> | boolean;
   onOpenDetails: (title: string) => void;
-  aiOpen: boolean;
-  onToggleAi: () => void;
   inputRef?: Ref<HTMLInputElement>;
 }
 
 /** Campo único para agregar tareas: Enter crea, "Detalles" abre el formulario completo. */
-export function QuickAddBar({ onCreate, onOpenDetails, aiOpen, onToggleAi, inputRef }: QuickAddBarProps) {
+export function QuickAddBar({ onCreate, onOpenDetails, inputRef }: QuickAddBarProps) {
   const [title, setTitle] = useState("");
 
   const create = async () => {
@@ -50,19 +47,6 @@ export function QuickAddBar({ onCreate, onOpenDetails, aiOpen, onToggleAi, input
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted/40 hover:text-foreground"
       >
         <SlidersHorizontal className="h-4 w-4" />
-      </button>
-      <button
-        type="button"
-        onClick={onToggleAi}
-        aria-pressed={aiOpen}
-        aria-label="Planificar con IA"
-        title="Planificar con IA"
-        className={cn(
-          "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors",
-          aiOpen ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-        )}
-      >
-        <Sparkles className="h-4 w-4" />
       </button>
     </div>
   );

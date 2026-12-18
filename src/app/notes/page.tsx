@@ -209,7 +209,6 @@ export default function NotesPage() {
         form={form}
         setForm={setForm}
         isSaving={isSaving}
-        user={user}
         onModeChange={setWorkspaceMode}
         onClose={closeWorkspace}
         onSave={handleSave}
