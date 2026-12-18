@@ -14,6 +14,7 @@ interface KanbanColumnProps {
   onDelete: (id: string) => void;
   onEdit: (task: Task) => void;
   onMove?: (taskId: string, status: TaskStatus) => void;
+  onToggleChecklistItem?: (task: Task, itemId: string) => void;
   onAdd?: (status: TaskStatus) => void;
   /** Selección múltiple: solo se muestra el selector si se pasa onToggleTaskSelection. */
   selectedTaskIds?: Set<string>;
@@ -22,7 +23,7 @@ interface KanbanColumnProps {
   pendingTaskIds?: Set<string>;
 }
 
-export function KanbanColumn({ status, tasks, onDelete, onEdit, onMove, onAdd, selectedTaskIds, onToggleTaskSelection, disableDrag, pendingTaskIds }: KanbanColumnProps) {
+export function KanbanColumn({ status, tasks, onDelete, onEdit, onMove, onToggleChecklistItem, onAdd, selectedTaskIds, onToggleTaskSelection, disableDrag, pendingTaskIds }: KanbanColumnProps) {
   const { setNodeRef, isOver } = useDroppable({
     id: status,
     data: { type: 'Column', status },
@@ -74,6 +75,7 @@ export function KanbanColumn({ status, tasks, onDelete, onEdit, onMove, onAdd, s
                 onDelete={onDelete}
                 onEdit={onEdit}
                 onMove={onMove}
+                onToggleChecklistItem={onToggleChecklistItem}
                 selectable={Boolean(onToggleTaskSelection)}
                 selected={selectedTaskIds?.has(task.id)}
                 onToggleSelect={onToggleTaskSelection}

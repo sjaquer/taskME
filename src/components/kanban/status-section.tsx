@@ -37,8 +37,10 @@ function TaskRow({ task, project, onEdit, onDelete, onMove, onToggleChecklistIte
   const isDone = task.status === "Hecho";
   const progress = getChecklistProgress(task.checklist);
   const [checklistOpen, setChecklistOpen] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
   const imageCount = task.attachments?.length ?? 0;
+  const hasLongDescription = Boolean(task.description && (task.description.length > 90 || task.description.includes("\n")));
 
   return (
     <div className="group flex items-start gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-muted/20">
@@ -58,7 +60,9 @@ function TaskRow({ task, project, onEdit, onDelete, onMove, onToggleChecklistIte
       <button type="button" onClick={() => onEdit(task)} className="w-full text-left">
         <p className={cn("text-sm font-semibold leading-snug", isDone && "text-muted-foreground line-through")}>{task.title}</p>
         {task.description && !isDone && (
-          <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{task.description}</p>
+          <p className={cn("mt-0.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground", !descExpanded && "line-clamp-2")}>
+            {task.description}
+          </p>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
           <span className="flex items-center gap-1">
@@ -99,6 +103,16 @@ function TaskRow({ task, project, onEdit, onDelete, onMove, onToggleChecklistIte
           ))}
         </div>
       </button>
+      {hasLongDescription && !isDone && (
+        <button
+          type="button"
+          onClick={() => setDescExpanded((open) => !open)}
+          aria-expanded={descExpanded}
+          className="mt-0.5 text-[11px] font-semibold text-primary/80 hover:text-primary hover:underline"
+        >
+          {descExpanded ? "Ocultar descripción" : "Ver descripción completa"}
+        </button>
+      )}
       {imageCount > 0 && (
         <div className="mt-1">
           <button

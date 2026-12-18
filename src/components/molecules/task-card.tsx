@@ -1,11 +1,12 @@
 'use client';
 
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { GripVertical, Edit3, Trash2, CheckCircle2, Tags, AlertCircle, Calendar, Ticket, Paperclip, ArrowLeft, ArrowRight, ListChecks } from 'lucide-react';
+import { GripVertical, Edit3, Trash2, CheckCircle2, Check, Tags, AlertCircle, Calendar, Ticket, Paperclip, ArrowLeft, ArrowRight, ListChecks } from 'lucide-react';
 import { PriorityBadge, NodeId } from '@/components/atoms';
 import { cn } from '@/lib/utils';
 import { TASK_STATUSES, getChecklistProgress, getDueMeta } from '@/lib/tasks';
@@ -17,6 +18,7 @@ interface TaskCardProps {
   onDelete: (id: string) => void;
   onEdit: (task: Task) => void;
   onMove?: (taskId: string, status: TaskStatus) => void;
+  onToggleChecklistItem?: (task: Task, itemId: string) => void;
   isOverlay?: boolean;
   selectable?: boolean;
   selected?: boolean;
@@ -25,9 +27,12 @@ interface TaskCardProps {
   pendingSync?: boolean;
 }
 
-export function TaskCard({ task, onDelete, onEdit, onMove, isOverlay, selectable, selected, onToggleSelect, dragDisabled, pendingSync }: TaskCardProps) {
+export function TaskCard({ task, onDelete, onEdit, onMove, onToggleChecklistItem, isOverlay, selectable, selected, onToggleSelect, dragDisabled, pendingSync }: TaskCardProps) {
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
   const dueStatus = getDueMeta(task.dueDate, task.dueTime);
   const checklistProgress = getChecklistProgress(task.checklist);
+  const hasLongDescription = Boolean(task.description && (task.description.length > 110 || task.description.includes('\n')));
   const statusIndex = TASK_STATUSES.indexOf(task.status);
   const prevStatus = statusIndex > 0 ? TASK_STATUSES[statusIndex - 1] : null;
   const nextStatus = statusIndex >= 0 && statusIndex < TASK_STATUSES.length - 1 ? TASK_STATUSES[statusIndex + 1] : null;
@@ -175,7 +180,7 @@ export function TaskCard({ task, onDelete, onEdit, onMove, isOverlay, selectable
               {task.title}
             </h4>
             {task.description && (
-              <p className="text-[11px] text-muted-foreground line-clamp-3 font-medium leading-relaxed group-hover/content:text-foreground transition-colors">
+              <p className={cn('text-[11px] whitespace-pre-wrap break-words text-muted-foreground font-medium leading-relaxed group-hover/content:text-foreground transition-colors', !descExpanded && 'line-clamp-3')}>
                 {task.description}
               </p>
             )}
@@ -186,19 +191,76 @@ export function TaskCard({ task, onDelete, onEdit, onMove, isOverlay, selectable
             )}
           </div>
 
+          {hasLongDescription && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setDescExpanded((open) => !open);
+              }}
+              aria-expanded={descExpanded}
+              className="text-[11px] font-semibold text-primary/80 hover:text-primary hover:underline"
+            >
+              {descExpanded ? 'Ocultar descripción' : 'Ver descripción completa'}
+            </button>
+          )}
+
           {((task.attachments?.length ?? 0) > 0 || checklistProgress) && (
-            <div className="flex flex-wrap items-center gap-3 text-[10px] text-muted-foreground">
-              {checklistProgress && (
-                <span className={cn('flex items-center gap-1', checklistProgress.done === checklistProgress.total && 'text-primary')}>
-                  <ListChecks className="h-3 w-3" />
-                  {checklistProgress.done}/{checklistProgress.total} subtareas
-                </span>
-              )}
-              {(task.attachments?.length ?? 0) > 0 && (
-                <span className="flex items-center gap-1">
-                  <Paperclip className="h-3 w-3" />
-                  {task.attachments!.length === 1 ? '1 imagen' : `${task.attachments!.length} imágenes`}
-                </span>
+            <div className="space-y-1.5 text-[10px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-3">
+                {checklistProgress && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setChecklistOpen((open) => !open);
+                    }}
+                    aria-expanded={checklistOpen}
+                    className={cn(
+                      'flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted/40 hover:text-foreground',
+                      checklistProgress.done === checklistProgress.total && 'text-primary'
+                    )}
+                  >
+                    <ListChecks className="h-3 w-3" />
+                    {checklistProgress.done}/{checklistProgress.total} subtareas
+                  </button>
+                )}
+                {(task.attachments?.length ?? 0) > 0 && (
+                  <span className="flex items-center gap-1">
+                    <Paperclip className="h-3 w-3" />
+                    {task.attachments!.length === 1 ? '1 imagen' : `${task.attachments!.length} imágenes`}
+                  </span>
+                )}
+              </div>
+              {checklistOpen && task.checklist && (
+                <ul className="space-y-1 rounded-xl border border-border/50 bg-muted/15 p-2">
+                  {task.checklist.map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleChecklistItem?.(task, item.id);
+                        }}
+                        disabled={!onToggleChecklistItem}
+                        className="flex w-full items-center gap-2 py-0.5 text-left text-xs text-foreground"
+                      >
+                        <span
+                          className={cn(
+                            'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                            item.done ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/40'
+                          )}
+                        >
+                          {item.done && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                        </span>
+                        <span className={cn(item.done && 'text-muted-foreground line-through')}>{item.text}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
           )}

@@ -453,6 +453,7 @@ export default function KanbanPage() {
                   onDelete={handleDeleteTask}
                   onEdit={handleEdit}
                   onMove={handleMoveTask}
+                  onToggleChecklistItem={handleToggleChecklistItem}
                   onAdd={(presetStatus) => openTaskForm({ status: presetStatus })}
                 />
               ))}
