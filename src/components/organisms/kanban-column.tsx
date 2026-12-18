@@ -2,17 +2,19 @@
 
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Plus } from 'lucide-react';
 import { TaskCard } from '@/components/molecules/task-card';
 import { cn } from '@/lib/utils';
 import { useAppContextStore } from '@/lib/store';
-import type { Task } from '@/types/task';
+import type { Task, TaskStatus } from '@/types/task';
 
 interface KanbanColumnProps {
   status: string;
   tasks: Task[];
   onDelete: (id: string) => void;
   onEdit: (task: Task) => void;
+  onMove?: (taskId: string, status: TaskStatus) => void;
+  onAdd?: (status: TaskStatus) => void;
   /** Selección múltiple: solo se muestra el selector si se pasa onToggleTaskSelection. */
   selectedTaskIds?: Set<string>;
   onToggleTaskSelection?: (taskId: string) => void;
@@ -20,7 +22,7 @@ interface KanbanColumnProps {
   pendingTaskIds?: Set<string>;
 }
 
-export function KanbanColumn({ status, tasks, onDelete, onEdit, selectedTaskIds, onToggleTaskSelection, disableDrag, pendingTaskIds }: KanbanColumnProps) {
+export function KanbanColumn({ status, tasks, onDelete, onEdit, onMove, onAdd, selectedTaskIds, onToggleTaskSelection, disableDrag, pendingTaskIds }: KanbanColumnProps) {
   const { setNodeRef, isOver } = useDroppable({
     id: status,
     data: { type: 'Column', status },
@@ -42,6 +44,17 @@ export function KanbanColumn({ status, tasks, onDelete, onEdit, selectedTaskIds,
         <span className="ml-auto text-[11px] font-black bg-muted/40 px-2 py-0.5 rounded-full border border-border text-muted-foreground font-data">
           {tasks.length}
         </span>
+        {onAdd && (
+          <button
+            type="button"
+            onClick={() => onAdd(status as TaskStatus)}
+            aria-label={`Nueva tarea en ${status}`}
+            title={`Nueva tarea en ${status}`}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/50 hover:text-primary"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       <div
@@ -60,6 +73,7 @@ export function KanbanColumn({ status, tasks, onDelete, onEdit, selectedTaskIds,
                 task={task}
                 onDelete={onDelete}
                 onEdit={onEdit}
+                onMove={onMove}
                 selectable={Boolean(onToggleTaskSelection)}
                 selected={selectedTaskIds?.has(task.id)}
                 onToggleSelect={onToggleTaskSelection}

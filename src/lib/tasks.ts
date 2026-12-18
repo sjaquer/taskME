@@ -129,9 +129,19 @@ export interface TaskFilters {
   onlyOverdue?: boolean;
 }
 
-/** Filtra por prioridad, proyecto y texto (título, descripción o etiqueta). */
+/** Filtra por prioridad, proyecto y texto (título, descripción, etiquetas o campos de ticket). */
 export function filterTasks<
-  T extends { priority: Priority; projectId?: string; title: string; description?: string; tags?: string[]; dueDate?: string | Date; dueTime?: string }
+  T extends {
+    priority: Priority;
+    projectId?: string;
+    title: string;
+    description?: string;
+    tags?: string[];
+    dueDate?: string | Date;
+    dueTime?: string;
+    requesterName?: string;
+    requestedAction?: string;
+  }
 >(
   tasks: T[],
   filters: TaskFilters
@@ -145,6 +155,8 @@ export function filterTasks<
     return (
       task.title.toLowerCase().includes(query) ||
       (task.description || '').toLowerCase().includes(query) ||
+      (task.requesterName || '').toLowerCase().includes(query) ||
+      (task.requestedAction || '').toLowerCase().includes(query) ||
       (task.tags || []).some((tag) => normalizeTag(tag).includes(query))
     );
   });

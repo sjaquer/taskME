@@ -13,13 +13,13 @@ import {
   Search,
   Share2,
   ExternalLink,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageHeader } from "@/components/layout/page-header";
 import { Segmented } from "@/components/forms/segmented";
 import { Field, FormPanel, PrioritySelect, ProjectSelect, SubmitButton, fieldInputClassName } from "@/components/forms/form-fields";
@@ -29,7 +29,7 @@ import { useAppContextStore } from "@/lib/store";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/native-features";
 import { cn, pluralize } from "@/lib/utils";
-import { getDueMeta, isTaskStatus, parseTagInput, sortTasks, toInputDateValue } from "@/lib/tasks";
+import { getDueMeta, isTaskStatus, parseTagInput, sortTasks, TASK_STATUSES, toInputDateValue } from "@/lib/tasks";
 import { ticketFormSchema } from "@/lib/schemas";
 import { createTask, deleteTask, newTaskId, updateTask } from "@/services/task-service";
 import { scheduleAttachmentDeletion, syncAttachments, toAttachmentMeta, type AttachmentDraft } from "@/services/attachment-service";
@@ -100,6 +100,8 @@ function TicketsPageContent() {
 
   const [view, setView] = useState<"pending" | "history">("pending");
   const [searchQuery, setSearchQuery] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState<Priority | "all">("all");
+  const [onlyOverdue, setOnlyOverdue] = useState(false);
 
   const tickets = useMemo(() => tasks.filter((task) => task.isTicket), [tasks]);
   const pendingTickets = useMemo(
@@ -121,12 +123,16 @@ function TicketsPageContent() {
   const visibleTickets = useMemo(() => {
     const list = view === "pending" ? pendingTickets : doneTickets;
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return list;
-    return list.filter((ticket) =>
-      [ticket.title, ticket.requestedAction, ticket.requesterName, ticket.description]
-        .some((field) => field?.toLowerCase().includes(query))
-    );
-  }, [view, pendingTickets, doneTickets, searchQuery]);
+    return list.filter((ticket) => {
+      if (priorityFilter !== "all" && ticket.priority !== priorityFilter) return false;
+      if (onlyOverdue && !getDueMeta(typeof ticket.dueDate === "string" ? ticket.dueDate : undefined)?.isOverdue) {
+        return false;
+      }
+      if (!query) return true;
+      return [ticket.title, ticket.requestedAction, ticket.requesterName, ticket.description]
+        .some((field) => field?.toLowerCase().includes(query));
+    });
+  }, [view, pendingTickets, doneTickets, searchQuery, priorityFilter, onlyOverdue]);
 
   const overdueCount = pendingTickets.filter((t) => getDueMeta(typeof t.dueDate === "string" ? t.dueDate : undefined)?.isOverdue).length;
   const inProgressCount = pendingTickets.filter((t) => t.status === "Haciendo").length;
@@ -422,8 +428,51 @@ function TicketsPageContent() {
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder="Buscar por título, acción o solicitante"
             aria-label="Buscar tickets"
-            className="h-10 w-full rounded-xl border border-border bg-transparent pl-9 pr-3 text-sm outline-none placeholder:text-muted-foreground/70 focus:border-primary/50"
+            className="h-10 w-full rounded-xl border border-border bg-transparent pl-9 pr-9 text-sm outline-none placeholder:text-muted-foreground/70 focus:border-primary/50"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              aria-label="Limpiar búsqueda"
+              onClick={() => setSearchQuery("")}
+              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar tickets">
+          {(["all", "alta", "media", "baja"] as const).map((prio) => (
+            <button
+              key={prio}
+              type="button"
+              aria-pressed={priorityFilter === prio}
+              onClick={() => setPriorityFilter(prio)}
+              className={cn(
+                "flex h-7 items-center rounded-full border px-2.5 text-[11px] font-medium capitalize transition-colors",
+                priorityFilter === prio
+                  ? "border-primary/40 bg-primary/10 text-primary"
+                  : "border-border text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {prio === "all" ? "Todas" : prio}
+            </button>
+          ))}
+          {view === "pending" && (
+            <button
+              type="button"
+              aria-pressed={onlyOverdue}
+              onClick={() => setOnlyOverdue((v) => !v)}
+              className={cn(
+                "flex h-7 items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors",
+                onlyOverdue
+                  ? "border-red-500/40 bg-red-500/10 text-red-400"
+                  : "border-border text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Vencidos{overdueCount > 0 ? ` (${overdueCount})` : ""}
+            </button>
+          )}
         </div>
         {isLoading ? (
           <div className="space-y-3">
@@ -471,27 +520,51 @@ function TicketsPageContent() {
                 <div className="space-y-1">
                   <h4 className="text-[15px] font-black leading-tight text-foreground">{ticket.title}</h4>
                   {ticket.requestedAction && <p className="text-sm text-muted-foreground">{ticket.requestedAction}</p>}
-                  {ticket.requesterName && (
-                    <p className="text-xs font-bold text-primary/70 flex items-center gap-1.5">
-                      <UserRound className="h-3.5 w-3.5" /> {ticket.requesterName}
-                    </p>
+                  {ticket.description && (
+                    <p className="line-clamp-2 text-xs text-muted-foreground/80">{ticket.description}</p>
                   )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+                    {ticket.requesterName && (
+                      <p className="text-xs font-bold text-primary/70 flex items-center gap-1.5">
+                        <UserRound className="h-3.5 w-3.5" /> {ticket.requesterName}
+                      </p>
+                    )}
+                    {ticket.referenceUrl && /^https?:\/\//i.test(ticket.referenceUrl) && (
+                      <a
+                        href={ticket.referenceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      >
+                        <LinkIcon className="h-3.5 w-3.5" />
+                        Ver referencia
+                      </a>
+                    )}
+                  </div>
                   {ticket.attachments && ticket.attachments.length > 0 && (
                     <AttachmentGallery attachments={ticket.attachments} className="pt-1" />
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/30">
-                  <Select value={ticket.status} onValueChange={(v) => handleMove(ticket.id, v)}>
-                    <SelectTrigger className="h-9 w-[160px] rounded-xl border-border bg-muted/30 text-[10px] font-black uppercase tracking-widest">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="border-border bg-card">
-                      <SelectItem value="Pendiente">Pendiente</SelectItem>
-                      <SelectItem value="Haciendo">Haciendo</SelectItem>
-                      <SelectItem value="Hecho">Hecho</SelectItem>
-                    </SelectContent>
-                  </Select>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/30">
+                  <div className="flex items-center rounded-xl border border-border bg-muted/20 p-0.5" role="group" aria-label={`Estado de "${ticket.title}"`}>
+                    {TASK_STATUSES.map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        aria-pressed={ticket.status === status}
+                        onClick={() => ticket.status !== status && handleMove(ticket.id, status)}
+                        className={cn(
+                          "h-8 rounded-lg px-2.5 text-[10px] font-black uppercase tracking-wider transition-colors",
+                          ticket.status === status
+                            ? "bg-primary/15 text-primary shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
                   <div className="flex items-center gap-2">
                     <Button type="button" variant="ghost" size="icon" onClick={() => openEditForm(ticket)} className="h-9 w-9 rounded-xl border border-border bg-muted/20 text-muted-foreground hover:text-primary">
                       <Pencil className="h-4 w-4" />

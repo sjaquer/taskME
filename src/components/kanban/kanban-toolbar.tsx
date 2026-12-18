@@ -92,6 +92,52 @@ export function KanbanToolbar({
         </button>
       </div>
 
+      {activeFilters > 0 && !panelOpen && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {priorityFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => onPriorityFilterChange("all")}
+              className="flex h-7 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+            >
+              Prioridad: {priorityFilter}
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {onlyOverdue && (
+            <button
+              type="button"
+              onClick={() => onOnlyOverdueChange(false)}
+              className="flex h-7 items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 text-[11px] font-medium text-red-400 hover:bg-red-500/20"
+            >
+              Solo vencidas
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {projectFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => onProjectFilterChange("all")}
+              className="flex h-7 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+            >
+              Proyecto: {projects.find((p) => p.id === projectFilter)?.name ?? "Seleccionado"}
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onPriorityFilterChange("all");
+              onProjectFilterChange("all");
+              onOnlyOverdueChange(false);
+            }}
+            className="px-2 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            Limpiar filtros
+          </button>
+        </div>
+      )}
+
       {panelOpen && (
         <div className="space-y-4 rounded-2xl border border-border bg-muted/10 p-3">
           <ChipGroup label="Ordenar">

@@ -5,17 +5,18 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { GripVertical, Edit3, Trash2, CheckCircle2, Tags, AlertCircle, Calendar, Ticket, Paperclip } from 'lucide-react';
+import { GripVertical, Edit3, Trash2, CheckCircle2, Tags, AlertCircle, Calendar, Ticket, Paperclip, ArrowLeft, ArrowRight, ListChecks } from 'lucide-react';
 import { PriorityBadge, NodeId } from '@/components/atoms';
 import { cn } from '@/lib/utils';
-import { getDueMeta } from '@/lib/tasks';
+import { TASK_STATUSES, getChecklistProgress, getDueMeta } from '@/lib/tasks';
 import { useAppContextStore } from '@/lib/store';
-import type { Task } from '@/types/task';
+import type { Task, TaskStatus } from '@/types/task';
 
 interface TaskCardProps {
   task: Task;
   onDelete: (id: string) => void;
   onEdit: (task: Task) => void;
+  onMove?: (taskId: string, status: TaskStatus) => void;
   isOverlay?: boolean;
   selectable?: boolean;
   selected?: boolean;
@@ -24,8 +25,12 @@ interface TaskCardProps {
   pendingSync?: boolean;
 }
 
-export function TaskCard({ task, onDelete, onEdit, isOverlay, selectable, selected, onToggleSelect, dragDisabled, pendingSync }: TaskCardProps) {
+export function TaskCard({ task, onDelete, onEdit, onMove, isOverlay, selectable, selected, onToggleSelect, dragDisabled, pendingSync }: TaskCardProps) {
   const dueStatus = getDueMeta(task.dueDate, task.dueTime);
+  const checklistProgress = getChecklistProgress(task.checklist);
+  const statusIndex = TASK_STATUSES.indexOf(task.status);
+  const prevStatus = statusIndex > 0 ? TASK_STATUSES[statusIndex - 1] : null;
+  const nextStatus = statusIndex >= 0 && statusIndex < TASK_STATUSES.length - 1 ? TASK_STATUSES[statusIndex + 1] : null;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: isOverlay ? `${task.id}-overlay` : task.id,
     data: { type: 'Task', task },
@@ -181,11 +186,21 @@ export function TaskCard({ task, onDelete, onEdit, isOverlay, selectable, select
             )}
           </div>
 
-          {(task.attachments?.length ?? 0) > 0 && (
-            <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
-              <Paperclip className="h-3 w-3" />
-              {task.attachments!.length === 1 ? '1 imagen' : `${task.attachments!.length} imágenes`}
-            </p>
+          {((task.attachments?.length ?? 0) > 0 || checklistProgress) && (
+            <div className="flex flex-wrap items-center gap-3 text-[10px] text-muted-foreground">
+              {checklistProgress && (
+                <span className={cn('flex items-center gap-1', checklistProgress.done === checklistProgress.total && 'text-primary')}>
+                  <ListChecks className="h-3 w-3" />
+                  {checklistProgress.done}/{checklistProgress.total} subtareas
+                </span>
+              )}
+              {(task.attachments?.length ?? 0) > 0 && (
+                <span className="flex items-center gap-1">
+                  <Paperclip className="h-3 w-3" />
+                  {task.attachments!.length === 1 ? '1 imagen' : `${task.attachments!.length} imágenes`}
+                </span>
+              )}
+            </div>
           )}
 
           {/* Tags Section */}
@@ -227,7 +242,42 @@ export function TaskCard({ task, onDelete, onEdit, isOverlay, selectable, select
               )}
             </div>
             
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              {!isOverlay && onMove && (
+                <div className="flex items-center gap-1">
+                  {prevStatus && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onMove(task.id, prevStatus);
+                      }}
+                      aria-label={`Mover "${task.title}" a ${prevStatus}`}
+                      title={`Mover a ${prevStatus}`}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-muted/20 text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {nextStatus && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onMove(task.id, nextStatus);
+                      }}
+                      aria-label={`Mover "${task.title}" a ${nextStatus}`}
+                      title={`Mover a ${nextStatus}`}
+                      className="flex h-7 items-center gap-1 rounded-lg border border-primary/25 bg-primary/10 px-2 text-[10px] font-bold text-primary transition-colors hover:bg-primary/20"
+                    >
+                      <span className="hidden sm:inline">{nextStatus}</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              )}
               {task.status === 'Hecho' && (
                 <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-primary/10 border border-primary/20">
                   <CheckCircle2 className="w-3 h-3 text-primary" />

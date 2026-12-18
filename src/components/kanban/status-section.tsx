@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CalendarDays, Check, ChevronDown, ListChecks, MoreHorizontal, Paperclip, Pencil, Plus, Repeat, Ticket, Trash2 } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, ChevronDown, ListChecks, MoreHorizontal, Paperclip, Pencil, Plus, Repeat, Ticket, Trash2 } from "lucide-react";
 import { AttachmentGallery } from "@/components/attachments/attachment-gallery";
 import {
   DropdownMenu,
@@ -153,6 +153,24 @@ function TaskRow({ task, project, onEdit, onDelete, onMove, onToggleChecklistIte
         </div>
       )}
       </div>
+
+      {!isDone && (
+        <button
+          type="button"
+          onClick={() => onMove(task.id, task.status === "Pendiente" ? "Haciendo" : "Hecho")}
+          aria-label={task.status === "Pendiente" ? `Mover "${task.title}" a Haciendo` : `Mover "${task.title}" a Hecho`}
+          title={task.status === "Pendiente" ? "Pasar a Haciendo" : "Completar"}
+          className={cn(
+            "flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors",
+            task.status === "Pendiente"
+              ? "border-border text-muted-foreground hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+              : "border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
+          )}
+        >
+          <span className="hidden sm:inline">{task.status === "Pendiente" ? "Haciendo" : "Hecho"}</span>
+          {task.status === "Pendiente" ? <ArrowRight className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+        </button>
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger

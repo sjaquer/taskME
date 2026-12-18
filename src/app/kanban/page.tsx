@@ -452,6 +452,8 @@ export default function KanbanPage() {
                   tasks={groupedTasks.get(status) || []}
                   onDelete={handleDeleteTask}
                   onEdit={handleEdit}
+                  onMove={handleMoveTask}
+                  onAdd={(presetStatus) => openTaskForm({ status: presetStatus })}
                 />
               ))}
             </div>
