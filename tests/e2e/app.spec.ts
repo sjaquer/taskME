@@ -228,17 +228,18 @@ test.describe('con la app desbloqueada', () => {
 
     // Tocar directamente el texto de la tarjeta abre la vista de lectura/foco
     await page.getByText('Comprar café').click();
-    await expect(page.getByRole('dialog', { name: 'Nota extensa' })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'Nota extensa' });
+    await expect(dialog).toBeVisible();
 
     // Modo foco oculta acciones secundarias y luego se puede salir
-    await page.getByRole('button', { name: 'Activar modo foco' }).click();
-    await expect(page.getByRole('button', { name: 'Editar' })).toBeHidden();
-    await page.getByRole('button', { name: 'Salir del modo foco', exact: true }).first().click();
-    await expect(page.getByRole('button', { name: 'Editar' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Activar modo foco' }).click();
+    await expect(dialog.getByRole('button', { name: 'Editar', exact: true })).toBeHidden();
+    await dialog.getByRole('button', { name: 'Salir del modo foco', exact: true }).first().click();
+    await expect(dialog.getByRole('button', { name: 'Editar', exact: true })).toBeVisible();
 
     // Checklist interactivo en modo lectura
-    await page.getByRole('button', { name: 'Comprar café' }).click();
-    await expect(page.getByText('1/1 tareas')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Comprar café' }).click();
+    await expect(dialog.getByText('1/1 tareas')).toBeVisible();
   });
 
   test('horario: avisa choques y navega por semanas', async ({ page }) => {
