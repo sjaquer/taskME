@@ -215,6 +215,32 @@ test.describe('con la app desbloqueada', () => {
     await expect(page.getByText('Ninguna nota coincide con la búsqueda.')).toBeVisible();
   });
 
+  test('notas: abrir tocando el texto, modo foco, checklist interactivo y herramientas de edición', async ({ page }) => {
+    await page.goto('/notes?new=1');
+    await page.getByPlaceholder('Ej. Apuntes de la clase de hoy').fill('Nota extensa');
+    const editor = page.getByPlaceholder('Escribe tu recordatorio o apunte...');
+    await editor.fill('primera   linea');
+    await page.getByRole('button', { name: 'Limpiar espacios y saltos' }).click();
+    await expect(editor).toHaveValue('primera linea');
+
+    await editor.fill('- [ ] Comprar café\nTexto   largo');
+    await page.getByRole('button', { name: 'Crear nota' }).click();
+
+    // Tocar directamente el texto de la tarjeta abre la vista de lectura/foco
+    await page.getByText('Comprar café').click();
+    await expect(page.getByRole('dialog', { name: 'Nota extensa' })).toBeVisible();
+
+    // Modo foco oculta acciones secundarias y luego se puede salir
+    await page.getByRole('button', { name: 'Activar modo foco' }).click();
+    await expect(page.getByRole('button', { name: 'Editar' })).toBeHidden();
+    await page.getByRole('button', { name: 'Salir del modo foco', exact: true }).first().click();
+    await expect(page.getByRole('button', { name: 'Editar' })).toBeVisible();
+
+    // Checklist interactivo en modo lectura
+    await page.getByRole('button', { name: 'Comprar café' }).click();
+    await expect(page.getByText('1/1 tareas')).toBeVisible();
+  });
+
   test('horario: avisa choques y navega por semanas', async ({ page }) => {
     await page.goto('/schedule');
     for (const [title, start, end] of [['Gimnasio', '18:00', '19:00'], ['Clase de inglés', '18:30', '19:30']]) {
