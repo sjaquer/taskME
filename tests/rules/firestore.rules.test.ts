@@ -130,6 +130,10 @@ describe('notas', () => {
     await assertSucceeds(userDoc(ownerDb(), 'notes/n1').set({ ...note, pinned: true }));
     await assertFails(userDoc(ownerDb(), 'notes/n2').set({ ...note, pinned: 'sí' }));
   });
+
+  it('permite notas largas de más de 5000 caracteres', async () => {
+    await assertSucceeds(userDoc(ownerDb(), 'notes/n-long').set({ ...note, content: 'a'.repeat(12000) }));
+  });
 });
 
 describe('adjuntos (attachments)', () => {

@@ -353,7 +353,7 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
       annotations: TOOL_MUTATE,
       inputSchema: {
         title: z.string().trim().min(1).max(140),
-        content: z.string().trim().min(1).max(5000),
+        content: z.string().trim().min(1),
         category: noteCategorySchema.default('Otro'),
         context: safeContextIdSchema.default('Trabajo'),
         pinned: z.boolean().optional(),
@@ -385,7 +385,7 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
       inputSchema: {
         noteId: safeDocIdSchema,
         title: z.string().trim().min(1).max(140).optional(),
-        content: z.string().trim().min(1).max(5000).optional(),
+        content: z.string().trim().min(1).optional(),
         category: noteCategorySchema.optional(),
         context: safeContextIdSchema.optional(),
         pinned: z.boolean().optional(),

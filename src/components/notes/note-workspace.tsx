@@ -45,7 +45,6 @@ import type { Note, NoteCategory } from '@/types/task';
 export const NOTE_CATEGORIES: NoteCategory[] = ['Clases', 'Tareas', 'Grupos', 'Trabajo', 'Tickets', 'Otro'];
 const READING_SCALE_KEY = 'taskme:note-reading-scale';
 const READING_SCALES: ReadingScale[] = ['compact', 'comfortable', 'large'];
-const MAX_CONTENT_CHARS = 5000;
 
 export interface NoteDraft {
   title: string;
@@ -290,13 +289,6 @@ export function NoteWorkspace({
     setConfirmDiscard(false);
     onModeChange('edit');
   };
-
-  const charsWarning =
-    stats.chars >= 4950
-      ? 'text-red-400 font-semibold'
-      : stats.chars >= 4500
-        ? 'text-amber-400'
-        : 'text-muted-foreground';
 
   const canSaveQuick = noteSchema.safeParse({
     title: form.title,
@@ -644,8 +636,8 @@ export function NoteWorkspace({
                   {stats.readingMinutes > 0 && ` · ${stats.readingMinutes} min lectura`}
                   {stats.checklistTotal > 0 && ` · ${stats.checklistDone}/${stats.checklistTotal} casillas`}
                 </span>
-                <span className={charsWarning}>
-                  {stats.chars} / {MAX_CONTENT_CHARS}
+                <span>
+                  {stats.chars} {stats.chars === 1 ? 'carácter' : 'caracteres'}
                 </span>
               </div>
             </Field>

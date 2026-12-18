@@ -99,7 +99,7 @@ export const publicTicketFormSchema = ticketFormSchema
 
 export const noteSchema = z.object({
   title: z.string().trim().min(1, 'El título es requerido').max(140),
-  content: z.string().trim().min(1, 'Escribe el contenido de la nota').max(5000),
+  content: z.string().trim().min(1, 'Escribe el contenido de la nota'),
   category: z.enum(['Clases', 'Tareas', 'Grupos', 'Trabajo', 'Tickets', 'Otro']),
   attachments: z.array(attachmentMetaSchema).max(MAX_ATTACHMENTS, `Máximo ${MAX_ATTACHMENTS} imágenes`).optional(),
 });
