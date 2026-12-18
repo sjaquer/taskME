@@ -1,4 +1,5 @@
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { z } from 'zod';
 import { getDueMeta } from '@/lib/tasks';
 import type { AttachmentMeta, ChecklistItem, Priority, Recurrence, TaskStatus } from '@/types/task';
 
@@ -8,6 +9,28 @@ export const DEFAULT_CONTEXT_RECORDS = [
 ] as const;
 
 export const NOTE_CATEGORIES = ['Clases', 'Tareas', 'Grupos', 'Trabajo', 'Tickets', 'Otro'] as const;
+
+/** ID seguro de documento Firestore: evita traversal con `/` o `.` / `..`. */
+export const safeDocIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'ID requerido')
+  .max(128)
+  .regex(/^(?!\.\.?$)[^/]+$/, 'ID de documento inválido');
+
+/** ID de contexto seguro (máx. 64 caracteres según firestore.rules). */
+export const safeContextIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'Contexto requerido')
+  .max(64)
+  .regex(/^(?!\.\.?$)[^/]+$/, 'ID de contexto inválido');
+
+/** Anotaciones estándar para herramientas MCP. */
+export const TOOL_READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+export const TOOL_MUTATE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+export const TOOL_UPDATE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+export const TOOL_DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 
 /** Convierte un Timestamp de Firestore (o Date/string) a ISO string. */
 export function toIsoString(value: unknown): string | undefined {
@@ -66,8 +89,6 @@ export interface SerializedTask {
   attachments?: ReturnType<typeof summarizeAttachments>;
   createdAt?: string;
   updatedAt?: string;
-  /** Campo interno solo para ordenamiento. */
-  _rawCreatedAt?: unknown;
 }
 
 export function serializeTask(snap: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData | undefined }): SerializedTask {
@@ -103,8 +124,8 @@ export function serializeTask(snap: QueryDocumentSnapshot<DocumentData> | { id: 
   };
 }
 
-export function serializeNote(snap: QueryDocumentSnapshot<DocumentData>) {
-  const data = snap.data();
+export function serializeNote(snap: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData | undefined }) {
+  const data = snap.data() ?? {};
   return {
     id: snap.id,
     title: String(data.title ?? ''),

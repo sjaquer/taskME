@@ -1,24 +1,62 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
-import { contextDefSchema, contextSchema, prioritySchema } from '@/lib/schemas';
-import { findOverlappingRoutines } from '@/lib/tasks';
+import { getNoteStats, toggleChecklistLine } from '@/lib/note-text';
+import { contextDefSchema, prioritySchema } from '@/lib/schemas';
+import { findOverlappingRoutines, getDueMeta } from '@/lib/tasks';
 import type { AttachmentMeta } from '@/types/task';
 import {
   DEFAULT_CONTEXT_RECORDS,
   errorResult,
   NOTE_CATEGORIES,
   okResult,
+  safeContextIdSchema,
+  safeDocIdSchema,
   serializeContext,
   serializeNote,
   serializeProject,
   serializeRoutine,
   serializeTask,
+  TOOL_DESTRUCTIVE,
+  TOOL_MUTATE,
+  TOOL_READ_ONLY,
+  TOOL_UPDATE,
   toMillis,
 } from './serializers';
 
 const hhmmTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Formato de hora esperado: HH:mm (24h)');
 const noteCategorySchema = z.enum(NOTE_CATEGORIES);
+
+function getLocalClock(timeZone: string | undefined) {
+  const now = new Date();
+  const safeTz = (() => {
+    if (!timeZone) return undefined;
+    try {
+      new Intl.DateTimeFormat('en-CA', { timeZone }).format(now);
+      return timeZone;
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: safeTz }).format(now);
+  const weekdayShort = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: safeTz }).format(now);
+  const dayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: safeTz,
+  }).format(now);
+
+  return {
+    dateStr,
+    dayOfWeek: dayMap[weekdayShort] ?? now.getDay(),
+    dayName: new Intl.DateTimeFormat('es-ES', { weekday: 'long', timeZone: safeTz }).format(now),
+    hhmm: parts,
+    timeZone: safeTz ?? 'server',
+  };
+}
 
 async function loadContextsList(db: Firestore, ownerUid: string) {
   const snap = await db.collection('users').doc(ownerUid).collection('contexts').get();
@@ -57,15 +95,16 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
   const projectsRef = ownerRef.collection('projects');
   const contextsRef = ownerRef.collection('contexts');
 
-  // ── Resumen general ────────────────────────────────────────
+  // ── Resumen y Briefing Diario ──────────────────────────────
   server.registerTool(
     'get_overview',
     {
       title: 'Resumen general de TaskMe',
       description:
         'Devuelve un resumen del estado actual de TaskMe: contextos, conteos de tareas y tickets pendientes/vencidos, rutinas de hoy, notas fijadas y proyectos activos.',
+      annotations: TOOL_READ_ONLY,
       inputSchema: {
-        context: contextSchema.optional().describe('Opcional: filtrar resumen por un contexto específico.'),
+        context: safeContextIdSchema.optional().describe('Opcional: filtrar resumen por un contexto específico.'),
       },
     },
     async ({ context }) => {
@@ -114,14 +153,138 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     }
   );
 
+  server.registerTool(
+    'get_daily_briefing',
+    {
+      title: 'Briefing del día',
+      description:
+        'Reúne en una sola llamada lo prioritario de hoy: rutina en curso y próximas rutinas, tareas vencidas, tareas para hoy/próximos días, tickets pendientes y notas fijadas.',
+      annotations: TOOL_READ_ONLY,
+      inputSchema: {
+        context: safeContextIdSchema.optional().describe('Opcional: filtrar por un contexto.'),
+        timeZone: z.string().max(64).optional().describe('Zona horaria IANA (ej. America/Bogota, Europe/Madrid).'),
+      },
+    },
+    async ({ context, timeZone }) => {
+      const clock = getLocalClock(timeZone);
+      const [tasksSnap, routinesSnap, notesSnap] = await Promise.all([
+        ownerRef.collection('tasks').get(),
+        routinesRef.get(),
+        notesRef.get(),
+      ]);
+
+      const openItems = tasksSnap.docs
+        .map(serializeTask)
+        .filter((item) => item.status !== 'Hecho' && (!context || item.context === context));
+
+      const overdue = openItems.filter((item) => item.isOverdue);
+      const urgentOrToday = openItems.filter((item) => {
+        if (item.isOverdue || !item.dueDate) return false;
+        const meta = getDueMeta(item.dueDate, item.dueTime);
+        return Boolean(meta?.isUrgent);
+      });
+      const inProgress = openItems.filter((item) => item.status === 'Haciendo');
+      const pendingTickets = openItems.filter((item) => item.isTicket);
+
+      const todayRoutines = routinesSnap.docs
+        .map(serializeRoutine)
+        .filter((r) => (!context || r.context === context) && r.recurringDays.includes(clock.dayOfWeek))
+        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+
+      const currentRoutine =
+        todayRoutines.find((r) => r.startTime <= clock.hhmm && clock.hhmm < r.endTime) ?? null;
+      const upcomingRoutines = todayRoutines.filter((r) => r.startTime > clock.hhmm);
+
+      const pinnedNotes = notesSnap.docs
+        .map(serializeNote)
+        .filter((n) => n.pinned && (!context || n.context === context))
+        .map((n) => ({
+          id: n.id,
+          title: n.title,
+          category: n.category,
+          context: n.context,
+          excerpt: n.content.slice(0, 200),
+        }));
+
+      return okResult({
+        now: clock,
+        overdueCount: overdue.length,
+        overdue,
+        dueSoon: urgentOrToday,
+        inProgress,
+        pendingTickets,
+        currentRoutine,
+        upcomingRoutines,
+        allTodayRoutines: todayRoutines,
+        pinnedNotes,
+      });
+    }
+  );
+
+  server.registerTool(
+    'search_workspace',
+    {
+      title: 'Búsqueda global en TaskMe',
+      description: 'Busca un texto en tareas, tickets, notas, proyectos y rutinas en una sola llamada.',
+      annotations: TOOL_READ_ONLY,
+      inputSchema: {
+        query: z.string().trim().min(1).max(200),
+        context: safeContextIdSchema.optional(),
+        limitPerSection: z.number().int().min(1).max(50).default(15),
+      },
+    },
+    async ({ query, context, limitPerSection }) => {
+      const q = query.toLowerCase();
+      const [tasksSnap, notesSnap, projectsSnap, routinesSnap] = await Promise.all([
+        ownerRef.collection('tasks').get(),
+        notesRef.get(),
+        projectsRef.get(),
+        routinesRef.get(),
+      ]);
+
+      const tasks = tasksSnap.docs
+        .map(serializeTask)
+        .filter((t) => !context || t.context === context)
+        .filter((t) =>
+          [t.title, t.description, t.requestedAction, t.requesterName, ...t.tags]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        )
+        .slice(0, limitPerSection);
+
+      const notes = notesSnap.docs
+        .map(serializeNote)
+        .filter((n) => !context || n.context === context)
+        .filter((n) => `${n.title} ${n.content}`.toLowerCase().includes(q))
+        .slice(0, limitPerSection);
+
+      const projects = projectsSnap.docs
+        .map(serializeProject)
+        .filter((p) => !context || p.context === context)
+        .filter((p) => `${p.name} ${p.category}`.toLowerCase().includes(q))
+        .slice(0, limitPerSection);
+
+      const routines = routinesSnap.docs
+        .map(serializeRoutine)
+        .filter((r) => !context || r.context === context)
+        .filter((r) => r.title.toLowerCase().includes(q))
+        .slice(0, limitPerSection);
+
+      return okResult({ query, tasks, notes, projects, routines });
+    }
+  );
+
   // ── Notas ──────────────────────────────────────────────────
   server.registerTool(
     'list_notes',
     {
       title: 'Listar notas',
       description: 'Lista notas filtradas por contexto, categoría, fijadas o texto. Ordenadas con fijadas arriba.',
+      annotations: TOOL_READ_ONLY,
       inputSchema: {
-        context: contextSchema.optional(),
+        context: safeContextIdSchema.optional(),
         category: noteCategorySchema.optional(),
         pinnedOnly: z.boolean().optional(),
         query: z.string().max(200).optional(),
@@ -157,15 +320,42 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
   );
 
   server.registerTool(
+    'get_note',
+    {
+      title: 'Obtener nota completa',
+      description: 'Devuelve el contenido completo, estadísticas y líneas de checklist de una nota por ID.',
+      annotations: TOOL_READ_ONLY,
+      inputSchema: {
+        noteId: safeDocIdSchema,
+      },
+    },
+    async ({ noteId }) => {
+      const snap = await notesRef.doc(noteId).get();
+      if (!snap.exists) return errorResult(`No existe la nota "${noteId}".`);
+      const note = serializeNote(snap);
+      const stats = getNoteStats(note.content);
+      const checklistLines = note.content
+        .split('\n')
+        .map((line, lineIndex) => {
+          const m = /^[-*]\s+\[( |x|X)\]\s+(.*)$/.exec(line.trim());
+          return m ? { lineIndex, done: m[1].toLowerCase() === 'x', text: m[2] } : null;
+        })
+        .filter(Boolean);
+      return okResult({ ...note, stats, checklistLines });
+    }
+  );
+
+  server.registerTool(
     'create_note',
     {
       title: 'Crear nota',
-      description: 'Crea una nueva nota o apunte en TaskMe.',
+      description: 'Crea una nueva nota o apunte en TaskMe (admite Markdown ligero: #, **, -, - [ ]).',
+      annotations: TOOL_MUTATE,
       inputSchema: {
         title: z.string().trim().min(1).max(140),
         content: z.string().trim().min(1).max(5000),
         category: noteCategorySchema.default('Otro'),
-        context: contextSchema.default('Trabajo'),
+        context: safeContextIdSchema.default('Trabajo'),
         pinned: z.boolean().optional(),
       },
     },
@@ -182,17 +372,7 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
         updatedAt: FieldValue.serverTimestamp(),
       });
       const created = await docRef.get();
-      return okResult({
-        created: true,
-        note: {
-          id: created.id,
-          title: created.get('title'),
-          content: created.get('content'),
-          category: created.get('category'),
-          context: created.get('context'),
-          pinned: Boolean(created.get('pinned')),
-        },
-      });
+      return okResult({ created: true, note: serializeNote(created) });
     }
   );
 
@@ -201,12 +381,13 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Actualizar nota',
       description: 'Edita el título, contenido, categoría, contexto o estado fijado de una nota.',
+      annotations: TOOL_UPDATE,
       inputSchema: {
-        noteId: z.string().min(1).max(128),
+        noteId: safeDocIdSchema,
         title: z.string().trim().min(1).max(140).optional(),
         content: z.string().trim().min(1).max(5000).optional(),
         category: noteCategorySchema.optional(),
-        context: contextSchema.optional(),
+        context: safeContextIdSchema.optional(),
         pinned: z.boolean().optional(),
       },
     },
@@ -224,17 +405,51 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
 
       await docRef.update(updates);
       const refreshed = await docRef.get();
-      return okResult({
-        updated: true,
-        note: {
-          id: refreshed.id,
-          title: refreshed.get('title'),
-          content: refreshed.get('content'),
-          category: refreshed.get('category'),
-          context: refreshed.get('context'),
-          pinned: Boolean(refreshed.get('pinned')),
-        },
-      });
+      return okResult({ updated: true, note: serializeNote(refreshed) });
+    }
+  );
+
+  server.registerTool(
+    'toggle_note_checklist',
+    {
+      title: 'Marcar o desmarcar casilla en una nota',
+      description: 'Marca o desmarca una línea `- [ ]` / `- [x]` dentro de una nota por índice de línea o texto coincidente.',
+      annotations: TOOL_MUTATE,
+      inputSchema: {
+        noteId: safeDocIdSchema,
+        lineIndex: z.number().int().min(0).optional().describe('Índice 0-based de línea (obtenido con get_note).'),
+        matchText: z.string().trim().min(1).max(200).optional().describe('Alternativa: texto contenido en la casilla.'),
+      },
+    },
+    async ({ noteId, lineIndex, matchText }) => {
+      if (lineIndex === undefined && !matchText) {
+        return errorResult('Indica lineIndex o matchText para ubicar la casilla.');
+      }
+
+      const docRef = notesRef.doc(noteId);
+      const snap = await docRef.get();
+      if (!snap.exists) return errorResult(`No existe la nota "${noteId}".`);
+
+      const content = String(snap.get('content') ?? '');
+      let targetIdx = lineIndex;
+      if (targetIdx === undefined && matchText) {
+        const needle = matchText.toLowerCase();
+        targetIdx = content
+          .split('\n')
+          .findIndex((line) => /^[-*]\s+\[( |x|X)\]\s+/.test(line.trim()) && line.toLowerCase().includes(needle));
+      }
+
+      if (targetIdx === undefined || targetIdx < 0) {
+        return errorResult('No se encontró ninguna casilla de checklist coincidente en esa nota.');
+      }
+
+      const nextContent = toggleChecklistLine(content, targetIdx);
+      if (nextContent === content) {
+        return errorResult(`La línea ${targetIdx} no es una casilla de checklist válida.`);
+      }
+
+      await docRef.update({ content: nextContent, updatedAt: FieldValue.serverTimestamp() });
+      return okResult({ updated: true, noteId, lineIndex: targetIdx, stats: getNoteStats(nextContent) });
     }
   );
 
@@ -243,8 +458,9 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Eliminar nota',
       description: 'Elimina una nota (y sus adjuntos si tiene) por ID.',
+      annotations: TOOL_DESTRUCTIVE,
       inputSchema: {
-        noteId: z.string().min(1).max(128),
+        noteId: safeDocIdSchema,
       },
     },
     async ({ noteId }) => {
@@ -269,8 +485,9 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Listar rutinas semanales',
       description: 'Lista las rutinas del horario semanal, con filtro opcional por contexto o día (0=Dom..6=Sab).',
+      annotations: TOOL_READ_ONLY,
       inputSchema: {
-        context: contextSchema.optional(),
+        context: safeContextIdSchema.optional(),
         dayOfWeek: z.number().int().min(0).max(6).optional().describe('0=Domingo, 1=Lunes, ..., 6=Sábado.'),
       },
     },
@@ -293,13 +510,14 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Crear rutina semanal',
       description: 'Crea una rutina semanal (avisa si choca en horario con otra rutina del mismo contexto).',
+      annotations: TOOL_MUTATE,
       inputSchema: {
         title: z.string().trim().min(1).max(100),
         startTime: hhmmTime.describe('Hora de inicio HH:mm.'),
         endTime: hhmmTime.describe('Hora de fin HH:mm (debe ser posterior a startTime).'),
         recurringDays: z.array(z.number().int().min(0).max(6)).min(1).max(7).describe('Días 0=Dom..6=Sab.'),
         priority: prioritySchema.default('media'),
-        context: contextSchema.default('Trabajo'),
+        context: safeContextIdSchema.default('Trabajo'),
         color: z.string().max(32).optional(),
       },
     },
@@ -345,14 +563,15 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Actualizar rutina semanal',
       description: 'Edita una rutina semanal existente.',
+      annotations: TOOL_UPDATE,
       inputSchema: {
-        routineId: z.string().min(1).max(128),
+        routineId: safeDocIdSchema,
         title: z.string().trim().min(1).max(100).optional(),
         startTime: hhmmTime.optional(),
         endTime: hhmmTime.optional(),
         recurringDays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
         priority: prioritySchema.optional(),
-        context: contextSchema.optional(),
+        context: safeContextIdSchema.optional(),
         color: z.string().max(32).optional(),
       },
     },
@@ -386,8 +605,9 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Eliminar rutina semanal',
       description: 'Elimina una rutina del horario semanal por ID.',
+      annotations: TOOL_DESTRUCTIVE,
       inputSchema: {
-        routineId: z.string().min(1).max(128),
+        routineId: safeDocIdSchema,
       },
     },
     async ({ routineId }) => {
@@ -405,8 +625,9 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Listar proyectos',
       description: 'Lista proyectos de TaskMe (agrupaciones de tareas y tickets).',
+      annotations: TOOL_READ_ONLY,
       inputSchema: {
-        context: contextSchema.optional(),
+        context: safeContextIdSchema.optional(),
         includeArchived: z.boolean().optional().describe('Si es true incluye proyectos archivados (por defecto false).'),
       },
     },
@@ -428,11 +649,12 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Crear proyecto',
       description: 'Crea un proyecto nuevo para agrupar tareas y tickets.',
+      annotations: TOOL_MUTATE,
       inputSchema: {
         name: z.string().trim().min(1).max(140),
         category: z.string().trim().max(60).default('General'),
         color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color hex inválido (ej. #3dbd7d)').default('#3dbd7d'),
-        context: contextSchema.default('Trabajo'),
+        context: safeContextIdSchema.default('Trabajo'),
       },
     },
     async (args) => {
@@ -456,12 +678,13 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Actualizar proyecto',
       description: 'Edita un proyecto o lo archiva/desarchiva.',
+      annotations: TOOL_UPDATE,
       inputSchema: {
-        projectId: z.string().min(1).max(128),
+        projectId: safeDocIdSchema,
         name: z.string().trim().min(1).max(140).optional(),
         category: z.string().trim().max(60).optional(),
         color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color hex inválido').optional(),
-        context: contextSchema.optional(),
+        context: safeContextIdSchema.optional(),
         archived: z.boolean().optional(),
       },
     },
@@ -487,8 +710,9 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Eliminar proyecto',
       description: 'Elimina un proyecto por ID.',
+      annotations: TOOL_DESTRUCTIVE,
       inputSchema: {
-        projectId: z.string().min(1).max(128),
+        projectId: safeDocIdSchema,
       },
     },
     async ({ projectId }) => {
@@ -506,6 +730,7 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Listar contextos',
       description: 'Lista los contextos de TaskMe (Trabajo, Estudio y personalizados).',
+      annotations: TOOL_READ_ONLY,
     },
     async () => {
       const items = await loadContextsList(db, ownerUid);
@@ -518,6 +743,7 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Crear contexto',
       description: 'Crea un contexto nuevo (p. ej. Personal, Freelance, Gimnasio).',
+      annotations: TOOL_MUTATE,
       inputSchema: {
         name: contextDefSchema.shape.name,
         color: contextDefSchema.shape.color.default('#3dbd7d'),
@@ -551,8 +777,9 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Actualizar contexto',
       description: 'Edita nombre, color, icono u orden de un contexto.',
+      annotations: TOOL_UPDATE,
       inputSchema: {
-        contextId: contextSchema,
+        contextId: safeContextIdSchema,
         name: contextDefSchema.shape.name.optional(),
         color: contextDefSchema.shape.color.optional(),
         icon: contextDefSchema.shape.icon.optional(),
@@ -581,8 +808,9 @@ export function registerWorkspaceTools(server: McpServer, db: Firestore, ownerUi
     {
       title: 'Eliminar contexto',
       description: 'Elimina un contexto (no permite borrar el último contexto restante).',
+      annotations: TOOL_DESTRUCTIVE,
       inputSchema: {
-        contextId: contextSchema,
+        contextId: safeContextIdSchema,
       },
     },
     async ({ contextId }) => {

@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { genkit, z } from 'genkit';
-import { googleAI } from '@genkit-ai/google-genai';
-import { requireUserIdFromRequest, RequestAuthError } from '@/server/request-auth';
+import { z } from 'genkit';
+import { generateWithGeminiFallback, handleAiRouteError } from '@/server/ai-client';
+import { consumeRateLimits } from '@/server/rate-limit';
+import { requireUserIdFromRequest } from '@/server/request-auth';
 
 export const runtime = 'nodejs';
 
-const DEFAULT_MODEL = 'googleai/gemini-flash-latest';
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_AI_NOTES_PER_HOUR = 60;
 
 const noteAiModes = ['improve', 'structure', 'summarize', 'concise'] as const;
 
@@ -29,25 +31,21 @@ const NoteRewriteSchema = z.object({
   text: z.string().describe('Texto resultante listo para guardar en la nota, en formato plano o Markdown ligero.'),
 });
 
-function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('Falta configurar GEMINI_API_KEY en el servidor.');
-  }
-  return genkit({
-    plugins: [googleAI({ apiKey })],
-  });
-}
-
 export async function POST(req: NextRequest) {
   try {
-    await requireUserIdFromRequest(req);
+    const uid = await requireUserIdFromRequest(req);
     const body = await req.json().catch(() => null);
     const { text, mode } = requestSchema.parse(body);
 
-    const ai = getAiClient();
-    const preferredModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-    const fallbackModel = DEFAULT_MODEL;
+    const allowed = await consumeRateLimits([
+      { key: `ai_notes_${uid}`, limit: MAX_AI_NOTES_PER_HOUR, windowMs: HOUR_MS },
+    ]);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Alcanzaste el límite por hora de redacción con IA. Intenta más tarde.', code: 'RATE_LIMIT_EXCEEDED' },
+        { status: 429, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
 
     const prompt = `Eres un editor de texto y redacción en español para notas personales.
 Tu tarea: ${MODE_INSTRUCTIONS[mode]}
@@ -61,59 +59,27 @@ Reglas:
 ${text}
 </nota>`;
 
-    let output: z.infer<typeof NoteRewriteSchema> | null = null;
-    try {
-      const result = await ai.generate({
-        model: preferredModel,
-        prompt,
-        output: { schema: NoteRewriteSchema },
-      });
-      output = result.output;
-    } catch (primaryError) {
-      if (preferredModel !== fallbackModel) {
-        try {
-          const fallbackResult = await ai.generate({
-            model: fallbackModel,
-            prompt,
-            output: { schema: NoteRewriteSchema },
-          });
-          output = fallbackResult.output;
-        } catch {
-          throw primaryError;
-        }
-      } else {
-        throw primaryError;
-      }
-    }
+    const output = await generateWithGeminiFallback({
+      prompt,
+      schema: NoteRewriteSchema,
+    });
 
     const editedText = output?.text?.trim();
     if (!editedText) {
-      return NextResponse.json({ ok: false, error: 'La IA no devolvió texto válido.' }, { status: 502 });
+      return NextResponse.json(
+        { ok: false, error: 'La IA no devolvió texto válido.' },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    return NextResponse.json({ ok: true, text: editedText.slice(0, 5000) });
+    return NextResponse.json(
+      { ok: true, text: editedText.slice(0, 5000) },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { ok: false, error: error.errors[0]?.message || 'Texto inválido para procesar con IA.' },
-        { status: 400 }
-      );
-    }
-
-    if (error instanceof RequestAuthError) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: error.status });
-    }
-
-    const message = error instanceof Error ? error.message : 'Error interno al mejorar la nota con IA.';
-    console.error('Error improving note with AI:', message);
-
-    if (message.includes('429') || message.toLowerCase().includes('quota') || message.toLowerCase().includes('rate limit')) {
-      return NextResponse.json(
-        { ok: false, error: 'Límite de peticiones de IA excedido. Intenta de nuevo más tarde.' },
-        { status: 429 }
-      );
-    }
-
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return handleAiRouteError(error, {
+      invalidInputMessage: 'Texto inválido. Debe tener entre 3 y 5000 caracteres.',
+      logContext: 'Error improving note with AI',
+    });
   }
 }

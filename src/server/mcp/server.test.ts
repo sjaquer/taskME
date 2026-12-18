@@ -13,6 +13,7 @@ function createInMemoryDb(): { db: Firestore; store: Map<string, Record<string, 
     const data = store.get(path);
     return {
       id,
+      ref: makeDocRef(path),
       exists: data !== undefined,
       data: () => (data ? { ...data } : undefined),
       get: (field: string) => (data ? data[field] : undefined),
@@ -75,6 +76,7 @@ function createInMemoryDb(): { db: Firestore; store: Map<string, Record<string, 
       const ops: Array<() => Promise<void>> = [];
       return {
         set: (ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>) => ops.push(() => ref.set(data)),
+        update: (ref: ReturnType<typeof makeDocRef>, data: Record<string, unknown>) => ops.push(() => ref.update(data)),
         delete: (ref: ReturnType<typeof makeDocRef>) => ops.push(() => ref.delete()),
         commit: async () => {
           for (const op of ops) await op();
@@ -109,62 +111,153 @@ describe('TaskMe MCP server', () => {
     await client.close();
   });
 
-  it('expone herramientas y recursos de TaskMe', async () => {
+  it('expone herramientas, recursos y prompts de TaskMe con anotaciones', async () => {
     const tools = await client.listTools();
     const names = tools.tools.map((t) => t.name);
-    expect(names).toContain('get_overview');
-    expect(names).toContain('list_tasks');
-    expect(names).toContain('create_task');
-    expect(names).toContain('update_task');
-    expect(names).toContain('create_note');
-    expect(names).toContain('create_routine');
-    expect(names).toContain('create_project');
-    expect(names).toContain('create_context');
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'get_overview',
+        'get_daily_briefing',
+        'search_workspace',
+        'list_tasks',
+        'get_task',
+        'create_task',
+        'create_tasks_batch',
+        'update_task',
+        'batch_update_tasks',
+        'toggle_checklist_item',
+        'delete_task',
+        'cleanup_completed_tasks',
+        'list_notes',
+        'get_note',
+        'create_note',
+        'update_note',
+        'toggle_note_checklist',
+        'delete_note',
+        'create_routine',
+        'create_project',
+        'create_context',
+      ])
+    );
+
+    const listTasksTool = tools.tools.find((t) => t.name === 'list_tasks');
+    const deleteTaskTool = tools.tools.find((t) => t.name === 'delete_task');
+    expect(listTasksTool?.annotations?.readOnlyHint).toBe(true);
+    expect(deleteTaskTool?.annotations?.destructiveHint).toBe(true);
 
     const resources = await client.listResources();
-    expect(resources.resources.map((r) => r.uri)).toEqual(['taskme://contexts', 'taskme://tasks/pending']);
+    expect(resources.resources.map((r) => r.uri)).toEqual([
+      'taskme://contexts',
+      'taskme://tasks/pending',
+      'taskme://tickets/pending',
+      'taskme://notes/pinned',
+      'taskme://routines/weekly',
+    ]);
+
+    const prompts = await client.listPrompts();
+    expect(prompts.prompts.map((p) => p.name)).toEqual(['plan-my-day', 'triage-tickets', 'notes-to-tasks']);
   });
 
-  it('crea tareas, completa recurrentes generando la siguiente ocurrencia y borra adjuntos asociados', async () => {
-    const created = parseJsonText(
+  it('rechaza IDs con barras o path traversal', async () => {
+    const badTask = await client.callTool({ name: 'get_task', arguments: { taskId: 'a/b' } });
+    expect(badTask.isError).toBe(true);
+
+    const badNote = await client.callTool({ name: 'get_note', arguments: { noteId: '..' } });
+    expect(badNote.isError).toBe(true);
+  });
+
+  it('crea tareas en lote, gestiona subtareas, completa recurrentes y limpia completadas antiguas', async () => {
+    const batchCreated = parseJsonText(
       await client.callTool({
-        name: 'create_task',
+        name: 'create_tasks_batch',
         arguments: {
-          title: 'Pagar internet',
-          priority: 'alta',
-          dueDate: '2030-05-10',
-          dueTime: '14:00',
-          recurrence: 'monthly',
-          checklist: [{ text: 'Revisar factura', done: true }],
+          tasks: [
+            {
+              title: 'Pagar internet',
+              priority: 'alta',
+              dueDate: '2030-05-10',
+              dueTime: '14:00',
+              recurrence: 'monthly',
+              checklist: [{ text: 'Revisar factura', done: false }],
+            },
+            {
+              title: 'Enviar reporte',
+              priority: 'media',
+            },
+          ],
         },
       })
     );
-    expect(created.created).toBe(true);
-    const taskId = created.task.id as string;
+    expect(batchCreated.created).toBe(2);
+    const taskId = batchCreated.items[0].id as string;
+    const secondId = batchCreated.items[1].id as string;
 
-    const updated = parseJsonText(
+    const toggledSub = parseJsonText(
       await client.callTool({
-        name: 'update_task',
-        arguments: { taskId, status: 'Hecho' },
+        name: 'toggle_checklist_item',
+        arguments: { taskId, action: 'toggle', text: 'factura' },
       })
     );
-    expect(updated.task.status).toBe('Hecho');
-    expect(updated.nextOccurrence).toMatchObject({ dueDate: '2030-06-10' });
+    expect(toggledSub.task.checklist[0].done).toBe(true);
 
-    const listed = parseJsonText(await client.callTool({ name: 'list_tasks', arguments: {} }));
-    expect(listed.total).toBe(2);
+    const batchUpdated = parseJsonText(
+      await client.callTool({
+        name: 'batch_update_tasks',
+        arguments: { taskIds: [taskId, secondId], status: 'Hecho' },
+      })
+    );
+    expect(batchUpdated.updatedCount).toBe(2);
+    expect(batchUpdated.createdRecurrences[0]).toMatchObject({ sourceTaskId: taskId, dueDate: '2030-06-10' });
 
-    // Simular adjunto y verificar que delete_task lo elimina también
-    const existingTask = store.get(`users/owner-1/tasks/${taskId}`)!;
-    store.set(`users/owner-1/tasks/${taskId}`, {
-      ...existingTask,
-      attachments: [{ id: 'att-1', name: 'recibo.webp', mime: 'image/webp', size: 100, width: 10, height: 10, thumb: 't' }],
+    // Simular tarea completada antigua (> 40 días) para cleanup_completed_tasks
+    const oldMs = Date.now() - 40 * 24 * 60 * 60 * 1000;
+    const secondDoc = store.get(`users/owner-1/tasks/${secondId}`)!;
+    store.set(`users/owner-1/tasks/${secondId}`, {
+      ...secondDoc,
+      updatedAt: new Date(oldMs),
     });
-    store.set('users/owner-1/attachments/att-1', { userId: 'owner-1', data: 'data:image/webp;base64,AA==' });
 
-    const deleted = parseJsonText(await client.callTool({ name: 'delete_task', arguments: { taskId } }));
-    expect(deleted.deletedAttachments).toBe(1);
-    expect(store.has('users/owner-1/attachments/att-1')).toBe(false);
+    const dryRun = parseJsonText(
+      await client.callTool({ name: 'cleanup_completed_tasks', arguments: { olderThanDays: 30, dryRun: true } })
+    );
+    expect(dryRun.matchedCount).toBe(1);
+    expect(store.has(`users/owner-1/tasks/${secondId}`)).toBe(true);
+
+    const cleaned = parseJsonText(
+      await client.callTool({ name: 'cleanup_completed_tasks', arguments: { olderThanDays: 30, dryRun: false } })
+    );
+    expect(cleaned.deletedCount).toBe(1);
+    expect(store.has(`users/owner-1/tasks/${secondId}`)).toBe(false);
+  });
+
+  it('soporta get_note, toggle_note_checklist, search_workspace y get_daily_briefing', async () => {
+    const createdNote = parseJsonText(
+      await client.callTool({
+        name: 'create_note',
+        arguments: {
+          title: 'Lista de viaje',
+          content: '# Equipaje\n- [ ] Pasaporte\n- [ ] Cargador',
+          category: 'Otro',
+          pinned: true,
+        },
+      })
+    );
+    const noteId = createdNote.note.id as string;
+
+    const noteDetails = parseJsonText(await client.callTool({ name: 'get_note', arguments: { noteId } }));
+    expect(noteDetails.checklistLines).toHaveLength(2);
+
+    const toggled = parseJsonText(
+      await client.callTool({ name: 'toggle_note_checklist', arguments: { noteId, matchText: 'Pasaporte' } })
+    );
+    expect(toggled.stats.checklistDone).toBe(1);
+
+    const search = parseJsonText(await client.callTool({ name: 'search_workspace', arguments: { query: 'Pasaporte' } }));
+    expect(search.notes).toHaveLength(1);
+
+    const briefing = parseJsonText(await client.callTool({ name: 'get_daily_briefing', arguments: { timeZone: 'America/Bogota' } }));
+    expect(briefing.pinnedNotes).toHaveLength(1);
+    expect(briefing.pinnedNotes[0].title).toBe('Lista de viaje');
   });
 
   it('valida rutinas y detecta choques de horario', async () => {
